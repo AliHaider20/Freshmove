@@ -1,0 +1,29 @@
+[package]
+name = "freshmove"
+version = "0.1.0"
+description = "Free, open-source Windows 10/11 PC-to-PC migration tool"
+license = "Apache-2.0"
+edition = "2021"
+rust-version = "1.78"
+
+[lib]
+name = "freshmove_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+blake3 = "1"
+thiserror = "2"
+rustls = { version = "0.23", default-features = false, features = ["std", "aws_lc_rs"] }
+rcgen = { version = "0.14.7", default-features = false, features = ["crypto", "aws_lc_rs"] }
+spake2 = "0.4"
+getrandom = "0.3"
+dirs = "7"
+
+[target."cfg(windows)".dependencies]
+winreg = "0.56"
