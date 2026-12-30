@@ -22,11 +22,14 @@ use crate::transfer::model::{TransferOptions, TransferProgress};
 use crate::transfer::network::{self, Offer};
 use crate::transport::{self, TlsClientStream};
 use serde::Serialize;
+use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, UdpSocket};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_notification::NotificationExt;
 
 /// Per-app state, injected by Tauri (`.manage(Session::default())`).
 #[derive(Default)]
@@ -91,11 +94,15 @@ pub struct OfferSummary {
     pub clutter_files_skipped: u64,
     pub clutter_bytes_skipped: u64,
     pub apps: Vec<WingetPackage>,
+    /// Bytes missing on this PC's drives (0 = enough room). Files already here are
+    /// skipped later, so this can overstate a resumed move: warn, don't block.
+    pub space_short_by: u64,
 }
 
 impl From<&Offer> for OfferSummary {
     fn from(o: &Offer) -> Self {
         Self {
+            space_short_by: space_short_by(o, free_bytes),
             roots: o.roots.iter().map(|r| r.id.clone()).collect(),
             file_count: o.files.len(),
             total_bytes: o.total_bytes,
@@ -111,6 +118,80 @@ impl From<&Offer> for OfferSummary {
 pub struct AppInstallEvent {
     pub id: String,
     pub outcome: Option<InstallOutcome>,
+}
+
+/// Keep this much free after the move so Windows itself doesn't run dry.
+const SPACE_BUFFER: u64 = 500 * 1024 * 1024;
+
+/// Sum over destination drives of (bytes needed + buffer - free bytes), when positive.
+fn space_short_by(o: &Offer, free: impl Fn(&Path) -> Option<u64>) -> u64 {
+    let mut need: HashMap<PathBuf, u64> = HashMap::new();
+    for f in &o.files {
+        let Some(root) = o.roots.get(f.root) else {
+            continue;
+        };
+        let Some(dest) = scanner::destination_for(&root.id, root.is_file) else {
+            continue;
+        };
+        let drive: PathBuf = dest
+            .components()
+            .take_while(|c| matches!(c, Component::Prefix(_) | Component::RootDir))
+            .collect();
+        *need.entry(drive).or_default() += f.size;
+    }
+    need.iter()
+        .map(|(drive, n)| free(drive).map_or(0, |f| (n + SPACE_BUFFER).saturating_sub(f)))
+        .sum()
+}
+
+#[cfg(target_os = "windows")]
+fn free_bytes(drive: &Path) -> Option<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetDiskFreeSpaceExW(
+            dir: *const u16,
+            avail: *mut u64,
+            total: *mut u64,
+            free: *mut u64,
+        ) -> i32;
+    }
+    let wide: Vec<u16> = drive.as_os_str().encode_wide().chain([0]).collect();
+    let mut avail = 0u64;
+    // SAFETY: NUL-terminated path; out-pointers to locals; null for unused outputs.
+    let ok = unsafe {
+        GetDiskFreeSpaceExW(
+            wide.as_ptr(),
+            &mut avail,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    (ok != 0).then_some(avail)
+}
+
+#[cfg(not(target_os = "windows"))]
+fn free_bytes(_drive: &Path) -> Option<u64> {
+    None
+}
+
+/// Windows toast, only when FreshMove isn't the window the user is looking at.
+fn notify(app: &AppHandle, title: &str, body: &str) {
+    let focused = app
+        .get_webview_window("main")
+        .and_then(|w| w.is_focused().ok())
+        .unwrap_or(false);
+    if !focused {
+        let _ = app.notification().builder().title(title).body(body).show();
+    }
+}
+
+fn finished_text(s: &crate::transfer::model::TransferSummary) -> &'static str {
+    if s.cancelled {
+        "The move was cancelled. Start it again to continue."
+    } else {
+        "Your files have moved. Open FreshMove to see the summary."
+    }
 }
 
 /// This PC's LAN address: the source address of the default route. Sends nothing.
@@ -215,11 +296,17 @@ pub fn start_receiving(app: AppHandle, session: State<'_, Session>) -> Result<Re
                     inner.received_apps = offer.apps;
                 }
                 drop(inner);
+                notify(&app, "FreshMove", finished_text(&summary));
                 let _ = app.emit("transfer-finished", &summary);
             }
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
             Err(e) => {
                 drop(inner);
+                notify(
+                    &app,
+                    "FreshMove: move stopped",
+                    "Open FreshMove to continue where it left off.",
+                );
                 let _ = app.emit(
                     "transfer-failed",
                     format!("The move stopped: {e}. Start it again to continue where it left off."),
@@ -289,6 +376,7 @@ pub fn install_apps(
             );
         }
         app.state::<Session>().lock().busy = false;
+        notify(&app, "FreshMove", "App installs are done.");
         let _ = app.emit("apps-finished", ());
     });
     Ok(())
@@ -380,9 +468,15 @@ pub fn start_sending(
         app.state::<Session>().lock().busy = false;
         match result {
             Ok(summary) => {
+                notify(&app, "FreshMove", finished_text(&summary));
                 let _ = app.emit("transfer-finished", &summary);
             }
             Err(e) => {
+                notify(
+                    &app,
+                    "FreshMove: move stopped",
+                    "Pair again to continue where it left off.",
+                );
                 let _ = app.emit(
                     "transfer-failed",
                     format!("The move stopped: {e}. Pair again to continue where it left off."),
@@ -414,6 +508,42 @@ mod tests {
             "10.0.0.5:5000".parse().unwrap()
         );
         assert!(parse_address("my-pc").is_err());
+    }
+
+    #[test]
+    fn space_shortfall_sums_per_drive() {
+        use crate::transfer::network::{OfferedFile, OfferedRoot};
+        let file = |root, size| OfferedFile {
+            root,
+            rel_path: "a.txt".into(),
+            size,
+        };
+        let offer = Offer {
+            roots: vec![
+                OfferedRoot {
+                    id: "folder:desktop".into(),
+                    is_file: false,
+                },
+                OfferedRoot {
+                    id: "folder:documents".into(),
+                    is_file: false,
+                },
+                OfferedRoot {
+                    id: "bogus".into(),
+                    is_file: false,
+                },
+            ],
+            files: vec![file(0, 600), file(1, 600), file(2, 10_000), file(9, 10_000)],
+            total_bytes: 21_200,
+            clutter_files_skipped: 0,
+            clutter_bytes_skipped: 0,
+            apps: vec![],
+        };
+        // Both folders sit on the same drive here: 1200 needed, unknown roots ignored.
+        assert_eq!(space_short_by(&offer, |_| Some(SPACE_BUFFER + 1000)), 200);
+        assert_eq!(space_short_by(&offer, |_| Some(SPACE_BUFFER + 5000)), 0);
+        assert_eq!(space_short_by(&offer, |_| None), 0);
+        assert!(free_bytes(Path::new(r"C:\")).is_some_and(|b| b > 0) || !cfg!(windows));
     }
 
     #[test]

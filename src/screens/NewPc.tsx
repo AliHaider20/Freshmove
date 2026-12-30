@@ -198,6 +198,13 @@ function Approve({
           file with the same name exists, both are kept.
         </p>
       </Card>
+      {offer.spaceShortBy > 0 && (
+        <Notice tone="warn">
+          Not enough free space: this PC needs about {formatBytes(offer.spaceShortBy)} more. Free up space first, or
+          ask the old PC to choose less. (Files already copied in an earlier try don't count, so a resumed move may
+          still fit.)
+        </Notice>
+      )}
       <div className="flex gap-3">
         <Button kind="secondary" onClick={() => onAnswer(false)}>
           Decline

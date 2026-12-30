@@ -81,6 +81,8 @@ export interface OfferSummary {
   clutterFilesSkipped: number;
   clutterBytesSkipped: number;
   apps: WingetPackage[];
+  /** Bytes missing on this PC's drives; 0 means enough room. */
+  spaceShortBy: number;
 }
 
 export interface TransferProgress {

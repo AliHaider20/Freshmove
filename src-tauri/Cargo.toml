@@ -24,6 +24,7 @@ rcgen = { version = "0.14.7", default-features = false, features = ["crypto", "a
 spake2 = "0.4"
 getrandom = "0.3"
 dirs = "7"
+tauri-plugin-notification = "2"
 
 [target."cfg(windows)".dependencies]
 winreg = "0.56"
