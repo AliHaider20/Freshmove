@@ -69,6 +69,28 @@ npm run tauri build    # installers in src-tauri\target\release\bundle
 cd src-tauri; cargo test
 ```
 
+## Project layout
+
+A standard [Tauri](https://tauri.app) app: two programs bundled into one `.exe`.
+
+```
+src/                 What you see: the screens (TypeScript + React)
+  screens/           Old PC and New PC flows
+  components/        Shared UI: buttons, progress bar, summary
+  lib/ipc.ts         Typed bridge to the Rust side
+src-tauri/           The engine (Rust): everything touching files or the network
+  src/pairing/       6-digit code + SPAKE2, bound to the TLS session
+  src/transport/     TLS 1.3 connection and message framing
+  src/discovery/     Finding the other PC on the network
+  src/scanner/       What's on this PC: folders, settings, apps
+  src/transfer/      Sending, verifying and resuming files
+  src/applier/       Safe file placement and winget installs
+  src/ipc/           The commands the UI may call (its only way in)
+docs/                Plan, security threat model, two-PC test checklist
+```
+
+The UI can't touch files or the network itself; it can only call the commands in `src-tauri/src/ipc`.
+
 ## Known limits (v0.1)
 
 - Discovery uses UDP broadcast on the main network adapter; with VPN/Hyper-V adapters you may need to
