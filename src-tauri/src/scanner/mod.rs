@@ -133,7 +133,7 @@ fn known_folders() -> Vec<(&'static str, &'static str, PathBuf)> {
     out
 }
 
-fn is_in_onedrive(path: &Path) -> bool {
+pub fn is_in_onedrive(path: &Path) -> bool {
     let lower = path.to_string_lossy().to_lowercase();
     ["OneDrive", "OneDriveConsumer", "OneDriveCommercial"]
         .iter()
@@ -142,7 +142,7 @@ fn is_in_onedrive(path: &Path) -> bool {
         .any(|root| Path::new(&lower).starts_with(root.to_lowercase()))
 }
 
-fn summarize(paths: &[PathBuf], exclude_clutter: bool) -> SizeSummary {
+pub fn summarize(paths: &[PathBuf], exclude_clutter: bool) -> SizeSummary {
     let mut s = SizeSummary::default();
     for p in paths {
         if let Ok(scan) = scan_local_root("scan", p, exclude_clutter) {
@@ -312,8 +312,21 @@ pub fn destination_for(root_id: &str, is_file: bool) -> Option<PathBuf> {
                 None => fallback(&format!("{spec_id}-{n}")),
             }
         }
+        // A folder the old PC's user picked by hand: lands in Documents\FreshMove\<name>.
+        (Some("custom"), Some(name), None, None) if !is_file => {
+            is_plain_folder_name(name).then(|| {
+                dirs::document_dir()
+                    .or_else(dirs::home_dir)
+                    .map(|d| d.join("FreshMove").join(name))
+            })?
+        }
         _ => None,
     }
+}
+
+/// One safe path segment: no separators, `..`, reserved names or odd characters.
+pub fn is_plain_folder_name(name: &str) -> bool {
+    crate::applier::path_guard::validate_relative_path(name).is_ok_and(|s| s.len() == 1)
 }
 
 fn scan_settings(exclude_clutter: bool) -> Vec<SettingsItem> {

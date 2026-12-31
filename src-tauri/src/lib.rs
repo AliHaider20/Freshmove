@@ -24,6 +24,7 @@ pub mod transport;
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_dialog::init())
         .manage(ipc::session::Session::default())
         .invoke_handler(tauri::generate_handler![
             ipc::get_system_info,
@@ -35,6 +36,7 @@ pub fn run() {
             ipc::session::install_apps,
             ipc::session::find_peers,
             ipc::session::pair_with,
+            ipc::session::pick_folder,
             ipc::session::start_sending,
             ipc::session::cancel_transfer,
         ])

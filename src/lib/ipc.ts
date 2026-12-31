@@ -21,7 +21,8 @@ export interface SizeSummary {
 
 export interface FolderScan {
   rootId: string;
-  id: string;
+  /** Scanner id; absent for folders picked by hand (`custom:<name>` root ids). */
+  id?: string;
   label: string;
   path: string;
   inOnedrive: boolean;
@@ -151,6 +152,8 @@ export const api = {
   // old PC
   findPeers: () => invoke<Peer[]>("find_peers"),
   pairWith: (address: string, code: string) => invoke<VisualMatch>("pair_with", { address, code }),
+  /** Windows folder dialog; null when the user cancels. */
+  pickFolder: () => invoke<FolderScan | null>("pick_folder"),
   startSending: (rootIds: string[], apps: WingetPackage[]) =>
     invoke<void>("start_sending", { rootIds, apps, excludeClutter: true }),
   cancelTransfer: () => invoke<void>("cancel_transfer"),

@@ -42,6 +42,7 @@ export function reasonText(r: SkipReason): string {
 /** "folder:desktop" -> "Desktop", "settings:chrome-bookmarks:0" -> "Chrome bookmarks". */
 export function rootLabel(id: string): string {
   const [kind, name = ""] = id.split(":");
+  if (kind === "custom") return name;
   const words = name.replace(/-/g, " ");
   const text = kind === "folder" ? words : words.replace(/\bsettings\b/, "").trim();
   return text.charAt(0).toUpperCase() + text.slice(1);

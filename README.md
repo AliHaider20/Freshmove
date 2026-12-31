@@ -18,7 +18,7 @@ if a different file with the same name exists, both are kept.
 
 | | |
 |---|---|
-| **Folders** | Desktop, Documents, Downloads, Pictures, Videos, Music (OneDrive-redirected folders too) |
+| **Folders** | Desktop, Documents, Downloads, Pictures, Videos, Music (OneDrive-redirected folders too), plus any folder you add by hand (it lands in `Documents\FreshMove\<name>` on the new PC) |
 | **Settings** | Chrome / Edge / Brave bookmarks, Firefox bookmark backups, VS Code settings, Git config, game saves, SSH keys (opt-in) |
 | **Apps** | Everything Windows Package Manager (winget) knows is reinstalled on the new PC; the rest becomes a copyable checklist |
 | **Skipped on purpose** | Rebuildable clutter (`node_modules`, build output marked with `CACHEDIR.TAG`, Python virtualenvs, caches), OneDrive online-only files, saved browser passwords (Windows locks them to the old PC) |

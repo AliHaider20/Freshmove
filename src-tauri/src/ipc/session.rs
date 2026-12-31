@@ -48,6 +48,8 @@ struct Inner {
     waiting: Option<(u16, Arc<AtomicBool>)>,
     /// New PC: apps the finished move offered; only these can be installed.
     received_apps: Vec<WingetPackage>,
+    /// Old PC: folders the user picked by hand, as (`custom:<name>` root id, path).
+    custom_roots: Vec<(String, PathBuf)>,
 }
 
 impl Session {
@@ -111,6 +113,31 @@ impl From<&Offer> for OfferSummary {
             apps: o.apps.clone(),
         }
     }
+}
+
+/// A hand-picked folder, shaped like a scanner `FolderScan` for the UI.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CustomFolder {
+    pub root_id: String,
+    pub label: String,
+    pub path: PathBuf,
+    pub in_onedrive: bool,
+    pub size: scanner::SizeSummary,
+}
+
+/// `custom:<name>`, with " (2)", " (3)"… when another picked folder has the same name.
+fn custom_root_id(name: &str, taken: &[(String, PathBuf)]) -> String {
+    (1..)
+        .map(|n| {
+            if n == 1 {
+                format!("custom:{name}")
+            } else {
+                format!("custom:{name} ({n})")
+            }
+        })
+        .find(|id| taken.iter().all(|(t, _)| t != id))
+        .expect("unbounded range")
 }
 
 #[derive(Serialize, Clone)]
@@ -423,6 +450,59 @@ pub async fn pair_with(
     Ok(visual)
 }
 
+/// Old PC: let the user pick any folder with the Windows folder dialog. `None` = cancelled.
+/// The path stays in Rust; the UI only gets an id to tick, like scanned folders.
+#[tauri::command]
+pub async fn pick_folder(app: AppHandle) -> Result<Option<CustomFolder>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let picked = tauri::async_runtime::spawn_blocking({
+        let app = app.clone();
+        move || {
+            app.dialog()
+                .file()
+                .set_title("Choose a folder to move")
+                .blocking_pick_folder()
+        }
+    })
+    .await
+    .map_err(err)?;
+    let Some(path) = picked else { return Ok(None) };
+    let path = path.into_path().map_err(err)?;
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| scanner::is_plain_folder_name(n))
+        .ok_or(
+            "Pick a folder, not a whole drive (or rename the folder to plain letters and numbers).",
+        )?
+        .to_string();
+    let session = app.state::<Session>();
+    let root_id = {
+        let mut inner = session.lock();
+        match inner.custom_roots.iter().find(|(_, p)| *p == path) {
+            Some((id, _)) => id.clone(),
+            None => {
+                let id = custom_root_id(&name, &inner.custom_roots);
+                inner.custom_roots.push((id.clone(), path.clone()));
+                id
+            }
+        }
+    };
+    let scan_path = path.clone();
+    let size = tauri::async_runtime::spawn_blocking(move || {
+        scanner::summarize(std::slice::from_ref(&scan_path), true)
+    })
+    .await
+    .map_err(err)?;
+    Ok(Some(CustomFolder {
+        label: root_id.trim_start_matches("custom:").to_string(),
+        root_id,
+        in_onedrive: scanner::is_in_onedrive(&path),
+        path,
+        size,
+    }))
+}
+
 /// Old PC: send the chosen folders/settings (scanner root ids) and app list.
 #[tauri::command]
 pub fn start_sending(
@@ -435,9 +515,11 @@ pub fn start_sending(
     for p in &apps {
         winget::validate(p)?;
     }
-    // Paths come from this PC's own scanner, never from the UI.
+    // Paths come from this PC's own scanner or folder dialog, never from the UI.
+    let custom = session.lock().custom_roots.clone();
     let roots: Vec<_> = scanner::source_roots()
         .into_iter()
+        .chain(custom)
         .filter(|(id, _)| root_ids.contains(id))
         .collect();
     if roots.is_empty() && apps.is_empty() {
@@ -544,6 +626,37 @@ mod tests {
         assert_eq!(space_short_by(&offer, |_| Some(SPACE_BUFFER + 5000)), 0);
         assert_eq!(space_short_by(&offer, |_| None), 0);
         assert!(free_bytes(Path::new(r"C:\")).is_some_and(|b| b > 0) || !cfg!(windows));
+    }
+
+    #[test]
+    fn custom_folders_get_unique_safe_ids() {
+        let mut taken = vec![];
+        for p in [r"D:\Projects", r"E:\Projects", r"F:\Projects"] {
+            let id = custom_root_id("Projects", &taken);
+            taken.push((id, PathBuf::from(p)));
+        }
+        let ids: Vec<_> = taken.iter().map(|(id, _)| id.as_str()).collect();
+        assert_eq!(
+            ids,
+            [
+                "custom:Projects",
+                "custom:Projects (2)",
+                "custom:Projects (3)"
+            ]
+        );
+        // The new PC only accepts one plain folder name, under Documents\FreshMove.
+        let dest = scanner::destination_for("custom:Projects (2)", false).unwrap();
+        assert!(dest.ends_with(r"FreshMove\Projects (2)"));
+        for bad in [
+            "custom:..",
+            r"custom:a\b",
+            "custom:CON",
+            "custom:",
+            "custom:a:b",
+        ] {
+            assert_eq!(scanner::destination_for(bad, false), None, "{bad}");
+        }
+        assert_eq!(scanner::destination_for("custom:Projects", true), None);
     }
 
     #[test]

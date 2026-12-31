@@ -228,6 +228,23 @@ function Choose({ visual, onStart }: { visual: VisualMatch; onStart: () => void 
     return next;
   };
 
+  const [picking, setPicking] = useState(false);
+  const addFolder = async () => {
+    setPicking(true);
+    setError(null);
+    try {
+      const f = await api.pickFolder();
+      if (f) {
+        setReport((r) => r && (r.folders.some((x) => x.rootId === f.rootId) ? r : { ...r, folders: [...r.folders, f] }));
+        setRoots((s) => toggle(s, [f.rootId], true));
+      }
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setPicking(false);
+    }
+  };
+
   const start = async () => {
     if (!report) return;
     setStarting(true);
@@ -322,6 +339,12 @@ function Choose({ visual, onStart }: { visual: VisualMatch; onStart: () => void 
                   />
                 ))}
               </ul>
+              <div className="mt-3 flex items-center gap-3">
+                <Button kind="secondary" onClick={addFolder} disabled={picking}>
+                  {picking ? "Measuring folder…" : "Add another folder…"}
+                </Button>
+                <span className="text-sm text-slate-500">Lands in Documents\FreshMove on the new PC.</span>
+              </div>
             </Card>
           )}
 
