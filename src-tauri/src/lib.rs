@@ -19,6 +19,7 @@ pub mod power;
 pub mod scanner;
 pub mod transfer;
 pub mod transport;
+pub mod winprefs;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {

@@ -71,6 +71,9 @@ export function NewPc({ onExit }: { onExit: () => void }) {
         <Screen title={step.summary.cancelled ? "Move stopped" : "Welcome to your new PC"}>
           <SummaryView summary={step.summary} />
           {!step.summary.cancelled && step.offer && step.offer.apps.length > 0 && <InstallApps offer={step.offer} />}
+          {!step.summary.cancelled && (
+            <Notice>A report of what moved is saved in Documents\FreshMove\FreshMove report.txt.</Notice>
+          )}
           <Notice>
             Don't forget: sign in to your browser to bring back saved passwords, and sign in to Steam/game launchers
             and OneDrive.
@@ -185,6 +188,7 @@ function Approve({
         <div className="text-lg font-semibold">
           {formatBytes(offer.totalBytes)} · {plural(offer.fileCount, "file")}
           {offer.apps.length > 0 && ` · ${plural(offer.apps.length, "app")} to reinstall`}
+          {offer.windows && " · Windows settings"}
         </div>
         <ul className="mt-2 flex flex-wrap gap-2">
           {offer.roots.map((r) => (

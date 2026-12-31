@@ -179,14 +179,20 @@ fn settings_specs() -> Vec<SettingsSpec> {
             .map(|e| e.path().join("bookmarkbackups"))
             .collect();
     let code_user = roaming.join(r"Code\User");
+    // Fixed list, so index n names the same profile on both PCs.
+    let profiles = |user_data: &str| -> Vec<PathBuf> {
+        std::iter::once("Default".to_string())
+            .chain((1..=9).map(|n| format!("Profile {n}")))
+            .map(|p| local.join(user_data).join(p).join("Bookmarks"))
+            .collect()
+    };
 
-    // shortcut: browsers use only their "Default" profile; add other profiles if users ask.
     vec![
         SettingsSpec {
             id: "chrome-bookmarks",
             label: "Google Chrome bookmarks",
             category: "browser",
-            paths: vec![local.join(r"Google\Chrome\User Data\Default\Bookmarks")],
+            paths: profiles(r"Google\Chrome\User Data"),
             default_selected: true,
             sensitive: false,
             note: None,
@@ -195,7 +201,7 @@ fn settings_specs() -> Vec<SettingsSpec> {
             id: "edge-bookmarks",
             label: "Microsoft Edge favorites",
             category: "browser",
-            paths: vec![local.join(r"Microsoft\Edge\User Data\Default\Bookmarks")],
+            paths: profiles(r"Microsoft\Edge\User Data"),
             default_selected: true,
             sensitive: false,
             note: None,
@@ -204,7 +210,7 @@ fn settings_specs() -> Vec<SettingsSpec> {
             id: "brave-bookmarks",
             label: "Brave bookmarks",
             category: "browser",
-            paths: vec![local.join(r"BraveSoftware\Brave-Browser\User Data\Default\Bookmarks")],
+            paths: profiles(r"BraveSoftware\Brave-Browser\User Data"),
             default_selected: true,
             sensitive: false,
             note: None,
@@ -248,6 +254,15 @@ fn settings_specs() -> Vec<SettingsSpec> {
             default_selected: false,
             sensitive: true,
             note: Some("Contains private keys. Only move them if you trust the new PC."),
+        },
+        SettingsSpec {
+            id: "wallpaper",
+            label: "Desktop wallpaper",
+            category: "windows",
+            paths: vec![roaming.join(r"Microsoft\Windows\Themes\TranscodedWallpaper")],
+            default_selected: true,
+            sensitive: false,
+            note: None,
         },
         SettingsSpec {
             id: "saved-games",
@@ -304,8 +319,14 @@ pub fn destination_for(root_id: &str, is_file: bool) -> Option<PathBuf> {
             let specs = settings_specs();
             let spec = specs.iter().find(|s| s.id == spec_id)?;
             let n: usize = n.parse().ok()?;
-            // Firefox paths are per-profile with random names: give the user the files instead.
-            let target = spec.paths.get(n).filter(|_| spec.id != "firefox-bookmarks");
+            let target = spec.paths.get(n).filter(|p| match spec.id {
+                // Firefox profiles have random names: give the user the files instead.
+                // The wallpaper is set from a copy, never written over Windows' own file.
+                "firefox-bookmarks" | "wallpaper" => false,
+                // Extra browser profiles only if the new PC has that profile too.
+                _ if spec.category == "browser" && n > 0 => p.parent().is_some_and(Path::exists),
+                _ => true,
+            });
             match target {
                 Some(p) if is_file => p.parent().map(Path::to_path_buf),
                 Some(p) => Some(p.clone()),

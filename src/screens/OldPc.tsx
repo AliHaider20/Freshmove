@@ -190,6 +190,7 @@ function Choose({ visual, onStart }: { visual: VisualMatch; onStart: () => void 
   const [roots, setRoots] = useState<Set<string>>(new Set());
   const [apps, setApps] = useState<Set<string>>(new Set());
   const [tab, setTab] = useState<"folders" | "settings" | "apps">("folders");
+  const [windowsPrefs, setWindowsPrefs] = useState(true);
   const [starting, setStarting] = useState(false);
 
   useEffect(() => {
@@ -253,6 +254,7 @@ function Choose({ visual, onStart }: { visual: VisualMatch; onStart: () => void 
       await api.startSending(
         [...roots],
         report.apps.automatic.filter((a) => apps.has(a.id)),
+        windowsPrefs,
       );
       onStart();
     } catch (e) {
@@ -350,23 +352,25 @@ function Choose({ visual, onStart }: { visual: VisualMatch; onStart: () => void 
 
           {tab === "settings" && (
             <Card>
-              {report.settings.length === 0 ? (
-                <p className="text-sm text-slate-500">No settings found to move.</p>
-              ) : (
-                <ul className="flex flex-col gap-1">
-                  {report.settings.map((s) => (
-                    <CheckRow
-                      key={s.id}
-                      checked={s.rootIds.every((id) => roots.has(id))}
-                      onChange={(on) => setRoots(toggle(roots, s.rootIds, on))}
-                      label={s.label}
-                      detail={formatBytes(s.size.totalBytes)}
-                      note={s.note ?? undefined}
-                      warn={s.sensitive}
-                    />
-                  ))}
-                </ul>
-              )}
+              <ul className="flex flex-col gap-1">
+                <CheckRow
+                  checked={windowsPrefs}
+                  onChange={setWindowsPrefs}
+                  label="Light/dark mode and mouse speed"
+                  note="Applied on the new PC when the move finishes."
+                />
+                {report.settings.map((s) => (
+                  <CheckRow
+                    key={s.id}
+                    checked={s.rootIds.every((id) => roots.has(id))}
+                    onChange={(on) => setRoots(toggle(roots, s.rootIds, on))}
+                    label={s.label}
+                    detail={formatBytes(s.size.totalBytes)}
+                    note={s.note ?? undefined}
+                    warn={s.sensitive}
+                  />
+                ))}
+              </ul>
             </Card>
           )}
 

@@ -26,6 +26,7 @@ use crate::transfer::model::{
     LARGE_CHUNK_SIZE, SMALL_BATCH_MAX_FILES, SMALL_FILE_THRESHOLD,
 };
 use crate::transport::{read_json, write_json, TlsClientStream, TlsServerStream, IDLE_TIMEOUT};
+use crate::winprefs::WindowsPrefs;
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
@@ -66,6 +67,9 @@ pub struct Offer {
     /// Apps the old PC's user chose to reinstall; installed only when the new PC's user says so.
     #[serde(default)]
     pub apps: Vec<WingetPackage>,
+    /// Light/dark mode and mouse speed to apply on the new PC, if chosen.
+    #[serde(default)]
+    pub windows: Option<WindowsPrefs>,
 }
 
 impl Offer {
@@ -133,6 +137,7 @@ pub fn send_selection<F>(
     stream: &mut TlsClientStream,
     roots: &[(String, PathBuf)],
     apps: &[WingetPackage],
+    windows: Option<&WindowsPrefs>,
     options: &TransferOptions,
     cancel: &AtomicBool,
     mut on_progress: F,
@@ -148,6 +153,7 @@ where
         clutter_files_skipped: 0,
         clutter_bytes_skipped: 0,
         apps: apps.to_vec(),
+        windows: windows.cloned(),
     };
     // Where to read each root's entries from (a file root is read from its folder).
     let mut read_roots: Vec<PathBuf> = Vec::new();
@@ -569,7 +575,7 @@ where
             }
             files_done += 1;
             bytes_done += f.size;
-            if files_done % SMALL_BATCH_MAX_FILES as u64 == 0 {
+            if files_done.is_multiple_of(SMALL_BATCH_MAX_FILES as u64) {
                 journal.flush()?;
                 on_progress(progress(
                     "small-files",
@@ -818,6 +824,7 @@ mod tests {
             &mut s,
             &roots,
             &apps,
+            None,
             &TransferOptions::default(),
             &cancel,
             |p| {

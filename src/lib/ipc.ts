@@ -75,6 +75,12 @@ export interface ReceiveInfo {
   ip: string | null;
 }
 
+export interface WindowsPrefs {
+  appsLight: boolean | null;
+  systemLight: boolean | null;
+  mouseSpeed: number | null;
+}
+
 export interface OfferSummary {
   roots: string[];
   fileCount: number;
@@ -82,6 +88,7 @@ export interface OfferSummary {
   clutterFilesSkipped: number;
   clutterBytesSkipped: number;
   apps: WingetPackage[];
+  windows: WindowsPrefs | null;
   /** Bytes missing on this PC's drives; 0 means enough room. */
   spaceShortBy: number;
 }
@@ -154,8 +161,8 @@ export const api = {
   pairWith: (address: string, code: string) => invoke<VisualMatch>("pair_with", { address, code }),
   /** Windows folder dialog; null when the user cancels. */
   pickFolder: () => invoke<FolderScan | null>("pick_folder"),
-  startSending: (rootIds: string[], apps: WingetPackage[]) =>
-    invoke<void>("start_sending", { rootIds, apps, excludeClutter: true }),
+  startSending: (rootIds: string[], apps: WingetPackage[], windowsPrefs: boolean) =>
+    invoke<void>("start_sending", { rootIds, apps, windowsPrefs, excludeClutter: true }),
   cancelTransfer: () => invoke<void>("cancel_transfer"),
 };
 

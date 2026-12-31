@@ -44,6 +44,14 @@ Write down for each run: Windows versions, Wi-Fi or cable, size moved, time take
 - [ ] New PC lists the offered apps; **Install** shows each as installing → installed / already installed.
 - [ ] An app that fails shows a reason; the others still install.
 
+## 5b. Extras
+
+- [ ] **Add another folder…** on the old PC: the folder arrives in `Documents\FreshMove\<name>`.
+- [ ] Old PC in dark mode with a custom wallpaper: the new PC switches to dark mode, takes the wallpaper and the mouse speed.
+- [ ] `Documents\FreshMove\FreshMove report.txt` exists on the new PC and lists anything that didn't move.
+- [ ] With FreshMove minimised, a Windows notification appears when the move finishes.
+- [ ] Choosing more than the new PC's free space shows the yellow "Not enough free space" warning.
+
 ## 6. Speed (optional, for the README numbers)
 
 | Link | Size | Files | Time | MB/s |

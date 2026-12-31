@@ -18,9 +18,10 @@ use crate::netcheck::{self, NetworkCategory};
 use crate::pairing::{self, PairError, PairingCode, VisualMatch};
 use crate::power::KeepAwake;
 use crate::scanner::{self, apps::WingetPackage};
-use crate::transfer::model::{TransferOptions, TransferProgress};
+use crate::transfer::model::{SkipReason, TransferOptions, TransferProgress, TransferSummary};
 use crate::transfer::network::{self, Offer};
 use crate::transport::{self, TlsClientStream};
+use crate::winprefs::{self, WindowsPrefs};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, UdpSocket};
@@ -96,6 +97,7 @@ pub struct OfferSummary {
     pub clutter_files_skipped: u64,
     pub clutter_bytes_skipped: u64,
     pub apps: Vec<WingetPackage>,
+    pub windows: Option<WindowsPrefs>,
     /// Bytes missing on this PC's drives (0 = enough room). Files already here are
     /// skipped later, so this can overstate a resumed move: warn, don't block.
     pub space_short_by: u64,
@@ -111,6 +113,7 @@ impl From<&Offer> for OfferSummary {
             clutter_files_skipped: o.clutter_files_skipped,
             clutter_bytes_skipped: o.clutter_bytes_skipped,
             apps: o.apps.clone(),
+            windows: o.windows.clone(),
         }
     }
 }
@@ -213,12 +216,98 @@ fn notify(app: &AppHandle, title: &str, body: &str) {
     }
 }
 
-fn finished_text(s: &crate::transfer::model::TransferSummary) -> &'static str {
+fn finished_text(s: &TransferSummary) -> &'static str {
     if s.cancelled {
         "The move was cancelled. Start it again to continue."
     } else {
         "Your files have moved. Open FreshMove to see the summary."
     }
+}
+
+/// New PC, after a finished move: apply Windows settings and the wallpaper, then
+/// write a plain-text report. Best effort: problems go into the report.
+fn finish_on_new_pc(offer: &Offer, summary: &TransferSummary) {
+    let mut notes = Vec::new();
+    if let Some(prefs) = &offer.windows {
+        let problems = winprefs::apply(prefs);
+        notes.push(if problems.is_empty() {
+            "Windows settings (light/dark mode, mouse speed): applied".to_string()
+        } else {
+            format!("Windows settings: couldn't apply {}", problems.join(", "))
+        });
+    }
+    let wallpaper_id = "settings:wallpaper:0";
+    if offer.roots.iter().any(|r| r.id == wallpaper_id) {
+        // shortcut: uses the first received copy; a second move with a different wallpaper keeps the old one.
+        let set = scanner::destination_for(wallpaper_id, true).is_some_and(|dir| {
+            let image = dir.join("wallpaper.jpg");
+            std::fs::copy(dir.join("TranscodedWallpaper"), &image).is_ok()
+                && winprefs::set_wallpaper(&image)
+        });
+        notes.push(format!(
+            "Desktop wallpaper: {}",
+            if set { "set" } else { "couldn't be set" }
+        ));
+    }
+    let Some(dir) = dirs::document_dir().map(|d| d.join("FreshMove")) else {
+        return;
+    };
+    let _ = std::fs::create_dir_all(&dir)
+        .and_then(|_| std::fs::write(dir.join(REPORT_NAME), report_text(summary, &notes)));
+}
+
+const REPORT_NAME: &str = "FreshMove report.txt";
+
+fn report_text(s: &TransferSummary, notes: &[String]) -> String {
+    let mb = |b: u64| format!("{:.1} MB", b as f64 / 1e6);
+    let mut out = format!(
+        "FreshMove report (latest move)\r\n\r\n\
+         Moved: {} files, {}{}\r\n\
+         Already here (skipped): {} files\r\n\
+         Skipped for other reasons: {} files\r\n\
+         Failed: {} files\r\n\
+         Took: {} seconds{}\r\n",
+        s.files_moved,
+        mb(s.bytes_moved),
+        if s.bytes_resumed > 0 {
+            format!(" ({} resumed)", mb(s.bytes_resumed))
+        } else {
+            String::new()
+        },
+        s.files_skipped_identical,
+        s.files_skipped_other,
+        s.files_failed,
+        s.elapsed_ms / 1000,
+        if s.cancelled {
+            "\r\nThe move was cancelled before the end."
+        } else {
+            ""
+        },
+    );
+    for n in notes {
+        out += &format!("{n}\r\n");
+    }
+    let problems: Vec<_> = s
+        .skipped
+        .iter()
+        .filter(|i| !matches!(i.reason, SkipReason::IdenticalAlreadyPresent))
+        .collect();
+    if !problems.is_empty() {
+        out += "\r\nFiles that didn't move:\r\n";
+        for i in problems {
+            let why = match &i.reason {
+                SkipReason::IdenticalAlreadyPresent => "already here",
+                SkipReason::AlreadyExists => "a different file with this name exists",
+                SkipReason::Locked => "in use on the old PC",
+                SkipReason::SymlinkOrJunction => "a shortcut-like link (not copied)",
+                SkipReason::UnsafePath(_) => "unsafe file name",
+                SkipReason::IoError(e) => e.as_str(),
+                SkipReason::IntegrityMismatch => "arrived damaged; run the move again",
+            };
+            out += &format!("  {}  ({why})\r\n", i.rel_path);
+        }
+    }
+    out
 }
 
 /// This PC's LAN address: the source address of the default route. Sends nothing.
@@ -320,9 +409,12 @@ pub fn start_receiving(app: AppHandle, session: State<'_, Session>) -> Result<Re
         match result {
             Ok((offer, summary)) => {
                 if !summary.cancelled {
-                    inner.received_apps = offer.apps;
+                    inner.received_apps = offer.apps.clone();
                 }
                 drop(inner);
+                if !summary.cancelled {
+                    finish_on_new_pc(&offer, &summary);
+                }
                 notify(&app, "FreshMove", finished_text(&summary));
                 let _ = app.emit("transfer-finished", &summary);
             }
@@ -510,6 +602,7 @@ pub fn start_sending(
     session: State<'_, Session>,
     root_ids: Vec<String>,
     apps: Vec<WingetPackage>,
+    windows_prefs: bool,
     exclude_clutter: bool,
 ) -> Result<(), String> {
     for p in &apps {
@@ -522,7 +615,8 @@ pub fn start_sending(
         .chain(custom)
         .filter(|(id, _)| root_ids.contains(id))
         .collect();
-    if roots.is_empty() && apps.is_empty() {
+    let windows = windows_prefs.then(winprefs::read);
+    if roots.is_empty() && apps.is_empty() && windows.is_none() {
         return Err("Choose at least one thing to move.".into());
     }
     let mut inner = session.lock();
@@ -542,11 +636,19 @@ pub fn start_sending(
             exclude_clutter,
             ..Default::default()
         };
-        let result = network::send_selection(&mut stream, &roots, &apps, &options, &cancel, |p| {
-            if throttle.ready() {
-                let _ = app.emit("transfer-progress", &p);
-            }
-        });
+        let result = network::send_selection(
+            &mut stream,
+            &roots,
+            &apps,
+            windows.as_ref(),
+            &options,
+            &cancel,
+            |p| {
+                if throttle.ready() {
+                    let _ = app.emit("transfer-progress", &p);
+                }
+            },
+        );
         app.state::<Session>().lock().busy = false;
         match result {
             Ok(summary) => {
@@ -620,6 +722,7 @@ mod tests {
             clutter_files_skipped: 0,
             clutter_bytes_skipped: 0,
             apps: vec![],
+            windows: None,
         };
         // Both folders sit on the same drive here: 1200 needed, unknown roots ignored.
         assert_eq!(space_short_by(&offer, |_| Some(SPACE_BUFFER + 1000)), 200);
@@ -657,6 +760,31 @@ mod tests {
             assert_eq!(scanner::destination_for(bad, false), None, "{bad}");
         }
         assert_eq!(scanner::destination_for("custom:Projects", true), None);
+    }
+
+    #[test]
+    fn report_lists_problems_but_not_identical_skips() {
+        use crate::transfer::model::SkippedItem;
+        let s = TransferSummary {
+            files_moved: 3,
+            bytes_moved: 2_500_000,
+            skipped: vec![
+                SkippedItem {
+                    rel_path: "folder:desktop/same.txt".into(),
+                    reason: SkipReason::IdenticalAlreadyPresent,
+                },
+                SkippedItem {
+                    rel_path: "folder:desktop/busy.pst".into(),
+                    reason: SkipReason::Locked,
+                },
+            ],
+            ..Default::default()
+        };
+        let text = report_text(&s, &["Desktop wallpaper: set".into()]);
+        assert!(text.contains("Moved: 3 files, 2.5 MB"));
+        assert!(text.contains("Desktop wallpaper: set"));
+        assert!(text.contains("busy.pst  (in use on the old PC)"));
+        assert!(!text.contains("same.txt"));
     }
 
     #[test]

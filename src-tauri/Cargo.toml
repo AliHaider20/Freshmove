@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Free, open-source Windows 10/11 PC-to-PC migration tool"
 license = "Apache-2.0"
 edition = "2021"
-rust-version = "1.78"
+rust-version = "1.97"
 
 [lib]
 name = "freshmove_lib"

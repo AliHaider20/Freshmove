@@ -19,7 +19,8 @@ if a different file with the same name exists, both are kept.
 | | |
 |---|---|
 | **Folders** | Desktop, Documents, Downloads, Pictures, Videos, Music (OneDrive-redirected folders too), plus any folder you add by hand (it lands in `Documents\FreshMove\<name>` on the new PC) |
-| **Settings** | Chrome / Edge / Brave bookmarks, Firefox bookmark backups, VS Code settings, Git config, game saves, SSH keys (opt-in) |
+| **Settings** | Chrome / Edge / Brave bookmarks (every profile), Firefox bookmark backups, VS Code settings, Git config, game saves, SSH keys (opt-in) |
+| **Windows look** | Desktop wallpaper, light/dark mode, mouse pointer speed |
 | **Apps** | Everything Windows Package Manager (winget) knows is reinstalled on the new PC; the rest becomes a copyable checklist |
 | **Skipped on purpose** | Rebuildable clutter (`node_modules`, build output marked with `CACHEDIR.TAG`, Python virtualenvs, caches), OneDrive online-only files, saved browser passwords (Windows locks them to the old PC) |
 
@@ -60,7 +61,7 @@ click **More info → Run anyway**. On first use, allow FreshMove through Window
 
 ## Build from source
 
-Needs Windows 10/11, [Rust](https://rustup.rs), Node.js 20+, Visual Studio C++ Build Tools and CMake.
+Needs Windows 10/11, [Rust](https://rustup.rs) 1.97+, Node.js 20+, Visual Studio C++ Build Tools and CMake.
 
 ```powershell
 npm ci
@@ -96,10 +97,10 @@ The UI can't touch files or the network itself; it can only call the commands in
 - Discovery uses UDP broadcast on the main network adapter; with VPN/Hyper-V adapters you may need to
   type the new PC's IP address (shown on its screen). Wi-Fi with "AP isolation" blocks all PC-to-PC
   traffic: use a cable or phone hotspot.
-- Only the default browser profile; browser extensions aren't copied.
+- Bookmarks from extra browser profiles land in the same profile on the new PC only if it already exists there (create the profile first); otherwise in `Documents\FreshMove settings`. Browser extensions aren't copied.
 - Only the old PC can stop a move once it has started.
 
-Architecture and roadmap: [docs/PLAN.md](docs/PLAN.md). Two-PC test checklist: [docs/TESTING.md](docs/TESTING.md).
+Architecture and roadmap: [docs/PLAN.md](docs/PLAN.md). Two-PC test checklist: [docs/TESTING.md](docs/TESTING.md). Releasing, winget and code signing: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## License
 
